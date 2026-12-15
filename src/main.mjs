@@ -1,4 +1,4 @@
-import { loadBook, buildReport, ReportError } from "./report.browser.mjs";
+import { loadBook, buildReport, buildReportFromPgn, ReportError } from "./report.browser.mjs";
 const $ = (id) => document.getElementById(id);
 let booked;
 async function ensureBook() {
@@ -24,6 +24,31 @@ $("f").onsubmit = async (e) => {
     out.scrollIntoView({ behavior: "smooth" });
   } catch (x) {
     msg.className = "err";
-    msg.textContent = x instanceof ReportError ? x.message : "Something went wrong reading Chess.com (" + (x && x.message ? x.message : x) + "). Please try again in a minute.";
+    msg.textContent = x instanceof ReportError ? x.message : "Could not read Chess.com from your browser (" + (x && x.message ? x.message : x) + "). Use the PGN upload below instead.";
+  } finally { btn.disabled = false; }
+};
+
+function showResult(r) {
+  $("frame").srcdoc = r.previewHtml;
+  $("sum").textContent = r.summary.games + " games analysed for " + r.summary.user + (r.summary.topLeak ? ". Biggest leak found: " + r.summary.topLeak + "." : ".");
+  $("out").hidden = false;
+  $("out").scrollIntoView({ behavior: "smooth" });
+}
+$("pb").onclick = async () => {
+  const file = $("pgn").files && $("pgn").files[0];
+  const msg = $("msg2"), btn = $("pb");
+  msg.className = "";
+  if (!file) { msg.className = "err"; msg.textContent = "Choose a .pgn file first."; return; }
+  if (file.size > 40 * 1024 * 1024) { msg.className = "err"; msg.textContent = "That file is too large."; return; }
+  btn.disabled = true; $("out").hidden = true;
+  try {
+    msg.textContent = "Loading opening database..."; await tick();
+    await ensureBook();
+    msg.textContent = "Reading your games..."; await tick();
+    const r = await buildReportFromPgn(await file.text(), $("pgnu").value.trim(), 300);
+    showResult(r); msg.textContent = "";
+  } catch (x) {
+    msg.className = "err";
+    msg.textContent = x instanceof ReportError ? x.message : "Could not read that file (" + (x && x.message ? x.message : x) + ").";
   } finally { btn.disabled = false; }
 };

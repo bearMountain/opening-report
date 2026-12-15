@@ -38,10 +38,10 @@ for (const { eco, name, pgn } of lines) {
 const ownerOf = (name) => { const p = ownerPly.get(baseName(name)); return p ? (p % 2 === 1 ? "white" : "black") : null; };
 
 export class ReportError extends Error {}
-export async function buildReport(userIn, MAX = 300, onProgress = () => {}) {
-const user = String(userIn).toLowerCase();
-// ---------- fetch games ----------
-const ar = await fetch("https://api.chess.com/pub/player/" + encodeURIComponent(user) + "/games/archives", { headers: UA });
+async function fetchGames(user, MAX, onProgress) {
+let ar;
+try { ar = await fetch("https://api.chess.com/pub/player/" + encodeURIComponent(user) + "/games/archives", { headers: UA }); }
+catch { throw new ReportError("Your browser could not reach Chess.com directly (some browsers and networks are blocked by Chess.com). Use the PGN upload below instead."); }
 if (ar.status === 404) throw new ReportError("We could not find a Chess.com player named " + user + ".");
 if (!ar.ok) throw new ReportError("Chess.com did not answer (" + ar.status + "). Please try again in a few minutes.");
 const archives = (await ar.json()).archives || [];
@@ -54,6 +54,52 @@ for (const url of archives.slice().reverse()) {
 }
 games = games.slice(0, MAX);
 if (games.length < 20) throw new ReportError("Only " + games.length + " standard games found for " + user + ". We need at least 20 to find patterns.");
+  return games;
+}
+
+export async function buildReport(userIn, MAX = 300, onProgress = () => {}) {
+  const user = String(userIn).toLowerCase();
+  const games = await fetchGames(user, MAX, onProgress);
+  return analyze(user, games, MAX);
+}
+
+// Build a report from a Chess.com PGN export (all games in one text). Works fully offline in the browser.
+export async function buildReportFromPgn(pgnText, userIn, MAX = 300) {
+  const chunks = String(pgnText).replace(/\r/g, "").split(/\n(?=\[Event )/).map((c) => c.trim()).filter(Boolean);
+  const parsed = [];
+  for (const pgn of chunks) {
+    const h = {};
+    for (const m of pgn.matchAll(/^\[(\w+) "([^"]*)"\]$/gm)) h[m[1]] = m[2];
+    if (!h.White || !h.Black || !h.Result) continue;
+    if (h.Variant && h.Variant.toLowerCase() !== "standard") continue;
+    const date = (h.UTCDate || h.Date || "").replace(/\./g, "-");
+    const t = Date.parse(date + "T" + (h.UTCTime || h.EndTime || "00:00:00") + "Z");
+    parsed.push({ h, pgn, t: isNaN(t) ? 0 : Math.floor(t / 1000) });
+  }
+  let user = String(userIn || "").trim().toLowerCase();
+  if (!user) {
+    const cnt = new Map();
+    for (const g of parsed) for (const n of [g.h.White, g.h.Black]) cnt.set(n.toLowerCase(), (cnt.get(n.toLowerCase()) || 0) + 1);
+    user = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+  }
+  if (!user) throw new ReportError("That file does not look like a Chess.com PGN export.");
+  const res = (mine, result) => {
+    if (result === "1/2-1/2") return "agreed";
+    const won = (mine === "white" && result === "1-0") || (mine === "black" && result === "0-1");
+    return won ? "win" : "resigned";
+  };
+  const games = parsed.filter((g) => [g.h.White.toLowerCase(), g.h.Black.toLowerCase()].includes(user) && ["1-0", "0-1", "1/2-1/2"].includes(g.h.Result)).sort((a, b) => b.t - a.t).slice(0, MAX).map(({ h, pgn, t }) => {
+    const mine = h.White.toLowerCase() === user ? "white" : "black";
+    return { pgn, rules: "chess", url: h.Link || h.Site || "#", end_time: t, time_class: "",
+      white: { username: h.White, rating: Number(h.WhiteElo) || undefined, result: res("white", h.Result) },
+      black: { username: h.Black, rating: Number(h.BlackElo) || undefined, result: res("black", h.Result) } };
+  });
+  if (games.length < 20) throw new ReportError("Only " + games.length + " standard games found for " + user + " in that file. We need at least 20. Check the username matches the one in the file.");
+  return analyze(user, games, MAX);
+}
+
+async function analyze(userIn, games, MAX) {
+const user = String(userIn).toLowerCase();
 const DRAWS = ["agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"];
 const scoreOf = (g, c) => (g[c].result === "win" ? 1 : DRAWS.includes(g[c].result) ? 0.5 : 0);
 
