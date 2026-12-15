@@ -1,0 +1,1 @@
+{"name":"opening-report-site","private":true,"type":"module","dependencies":{"chess.js":"^1.4.0","esbuild":"^0.28.2"}}
